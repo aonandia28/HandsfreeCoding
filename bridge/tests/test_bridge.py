@@ -145,9 +145,10 @@ async def test_typing_at_desk_turns_away_off(env, fake_api, fake_terminal):
     await b.handle_hook(hook("SessionStart", proc={"pid": p.pid, "starttime": start, "headless": False},
                              tmux={"socket": "/tmp/s", "pane": "%1"}))
     # Text we typed ourselves via tmux must not count as you being back.
-    b._typed["s-api"] = ("run tests", time.time())
-    await b.handle_hook(hook("UserPromptSubmit", prompt="run tests"))
+    b._typed["s-api"] = [("run tests", time.time() - 900)]  # queued while busy, submitted 15 min later
+    await b.handle_hook(hook("UserPromptSubmit", prompt="run  tests"))
     assert env.registry.away
+    assert b._typed["s-api"] == []
     await b.handle_hook(hook("UserPromptSubmit", prompt="hmm let me look"))
     assert not env.registry.away
     assert out[-1].kind == INFO and "away mode is off" in out[-1].text
@@ -198,8 +199,10 @@ async def test_tool_errors_flow_back_to_relay(env, fake_api):
 
 async def test_local_commands_skip_the_relay(env, fake_api):
     b, out = make_bridge(env, fake_api([]))
+    env.registry.upsert("s-web", cwd=str(env.projects / "web-app"), status=BUSY)
     await b.handle_input("/away")
     assert env.registry.away and out[-1].kind == INFO
+    assert out[-1].text.startswith("Away mode on. Working: web-app.")
     await b.handle_input("I'm back.")
     assert not env.registry.away
     await b.handle_input("status")
@@ -220,6 +223,13 @@ async def test_relay_auth_error_is_one_line(env, fake_api):
     assert out[-1].kind == ERROR
     assert out[-1].text.startswith("relay can't authenticate")
     assert "direct" in out[-1].text
+
+
+async def test_relay_without_credentials_is_one_line(env, fake_api):
+    err = TypeError("Could not resolve authentication method. Expected one of api_key, auth_token, or credentials")
+    b, out = make_bridge(env, fake_api([err]))
+    await b.handle_input("hello")
+    assert out[-1].kind == ERROR and out[-1].text.startswith("relay has no Claude API credentials")
 
 
 async def test_run_result_errors_and_denials(env, fake_api, monkeypatch):

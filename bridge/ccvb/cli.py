@@ -195,6 +195,17 @@ def cmd_rotate_token(args) -> None:
     print("New token generated. Restart the service and re-pair: systemctl --user restart ccvb && ccvb pair")
 
 
+def _check_api(cfg) -> tuple[bool, str, str]:
+    """One cheap authenticated call, so 'ok' means the relay will actually work."""
+    import anthropic
+    from .relay import _api_error_line
+    try:
+        anthropic.Anthropic(timeout=15, max_retries=0).models.retrieve(cfg.relay.model)
+        return True, f"Claude API works (model {cfg.relay.model})", ""
+    except Exception as e:  # noqa: BLE001
+        return False, "", _api_error_line(e)
+
+
 def cmd_doctor(args) -> None:
     ok = True
 
@@ -224,14 +235,7 @@ def cmd_doctor(args) -> None:
     found = install.installed(data)
     check(len(found) == len(install.HOOK_EVENTS), "Claude Code hooks installed",
           f"hooks missing ({', '.join(found) or 'none'} installed): run ccvb hooks install")
-    try:
-        import anthropic
-        anthropic.Anthropic()
-        creds = True
-    except Exception:
-        creds = False
-    check(creds, "Claude API credentials found", "no Claude API credentials: run `ant auth login` or put "
-          "ANTHROPIC_API_KEY=... in ~/.config/ccvb/env")
+    check(*_check_api(cfg))
     try:
         _ctl("status")
         check(True, "daemon running", "")

@@ -130,7 +130,13 @@ class RelayError(Exception):
     pass
 
 
+NO_CREDENTIALS = ("relay has no Claude API credentials; run ant auth login on the PC "
+                  "or put ANTHROPIC_API_KEY in ~/.config/ccvb/env")
+
+
 def _api_error_line(e: Exception) -> str:
+    if isinstance(e, TypeError) and "authentication" in str(e).lower():
+        return NO_CREDENTIALS
     if isinstance(e, anthropic.AuthenticationError):
         return "relay can't authenticate with the Claude API; run ant auth login or set ANTHROPIC_API_KEY"
     if isinstance(e, anthropic.RateLimitError):
@@ -198,8 +204,8 @@ class Relay:
                     results.append({"type": "tool_result", "tool_use_id": tu.id, "content": out, "is_error": is_err})
                 self.messages.append({"role": "user", "content": results})
             return RelayReply(text="", error="relay went in circles; try again", sent=sent)
-        except anthropic.APIError as e:
-            log.warning("relay API error: %s", e)
+        except Exception as e:
+            log.warning("relay error: %s: %s", type(e).__name__, e)
             # Drop the unfinished turn so history stays valid; keep it if a tool already acted.
             if not sent:
                 del self.messages[snapshot:]

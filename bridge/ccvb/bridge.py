@@ -58,7 +58,9 @@ class Bridge:
         self.history: deque[Outbound] = deque(maxlen=HISTORY_MAX)
         self._next_id = 1
         self._relay_lock = asyncio.Lock()
-        self._typed: dict[str, tuple[str, float]] = {}  # session id -> (text we typed into tmux, when)
+        # session id -> [(text we typed into its tmux pane, when)]; Claude Code may queue
+        # typed text while busy and submit it much later, so match by text, not timing.
+        self._typed: dict[str, list[tuple[str, float]]] = {}
         self._tasks: set[asyncio.Task] = set()
         self._load_history()
 
@@ -178,9 +180,15 @@ class Bridge:
         self.reg.save()
 
     async def _maybe_auto_back(self, s: Session, prompt: str) -> None:
-        typed = self._typed.pop(s.id, None)
-        if typed and time.time() - typed[1] < 120 and " ".join(prompt.split()) == typed[0]:
-            return  # that was us typing into tmux
+        now = time.time()
+        flat = " ".join(prompt.split())
+        recent = [(t, at) for t, at in self._typed.get(s.id, []) if now - at < 3600]
+        for i, (t, _) in enumerate(recent):
+            if t == flat:
+                del recent[i]
+                self._typed[s.id] = recent
+                return  # that was us typing into tmux
+        self._typed[s.id] = recent
         if self.reg.away and s.attached and not s.attached.headless:
             self.reg.set_away(False)
             await self.emit(Outbound(INFO, f"You typed into {s.label} at the desk, so away mode is off.",
@@ -286,14 +294,24 @@ class Bridge:
 
     async def set_away(self, on: bool) -> None:
         self.reg.set_away(on)
-        text = "Away mode on. I'll tell you when sessions need you." if on else \
-            "Away mode off. Updates paused until you turn it back on."
+        if on:
+            busy = [s.label for s in self.reg.active()[:8] if s.status == BUSY]
+            waiting = [s.label for s in self.reg.active()[:8] if s.status == WAITING]
+            text = "Away mode on."
+            if waiting:
+                text += f" Waiting on you: {', '.join(waiting)}."
+            if busy:
+                text += f" Working: {', '.join(busy)}."
+            text += " I'll tell you when sessions need you."
+        else:
+            text = "Away mode off. Updates paused until you turn it back on."
         await self.emit(Outbound(INFO, text, listen=False))
 
     async def _deliver(self, s: Session, instruction: str) -> str:
         status = await self.runner.deliver(s, instruction)
         if status.startswith("typed into"):
-            self._typed[s.id] = (" ".join(instruction.split()), time.time())
+            self._typed.setdefault(s.id, []).append((" ".join(instruction.split()), time.time()))
+            del self._typed[s.id][:-10]
         self.reg.state.focus = s.id
         self.reg.save()
         return status
