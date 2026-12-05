@@ -54,6 +54,7 @@ struct ConnectionPill: View {
         .background(Capsule().fill(Color.white.opacity(0.08)))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(status.label)
+        .accessibilityIdentifier("connectionPill")
     }
 
     private var color: Color {

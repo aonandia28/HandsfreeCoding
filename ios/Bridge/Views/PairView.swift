@@ -32,8 +32,10 @@ struct PairView: View {
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
                         .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("serverField")
                     SecureField("Token", text: $token)
                         .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("tokenField")
                     if let error = error {
                         Text(error).font(.footnote).foregroundStyle(.red)
                     }
@@ -43,6 +45,7 @@ struct PairView: View {
                         Text("Connect").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("connectButton")
                 }
             }
             .padding(24)

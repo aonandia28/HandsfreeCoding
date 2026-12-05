@@ -31,6 +31,10 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
         GENERATE_INFOPLIST_FILE: NO
+    scheme:
+      testTargets:
+        - BridgeTests
+        - BridgeUITests
     info:
       path: Bridge/Info.plist
       properties:
@@ -47,7 +51,33 @@ targets:
         NSMicrophoneUsageDescription: Bridge listens for your spoken replies to Claude Code while away mode is on.
         NSSpeechRecognitionUsageDescription: Bridge turns your voice into text on your iPhone so it can send replies to Claude Code.
         ITSAppUsesNonExemptEncryption: false
+        NSAppTransportSecurity:
+          # Only for http://localhost testing; real use goes over Tailscale HTTPS.
+          NSAllowsLocalNetworking: true
         CFBundleURLTypes:
           - CFBundleURLName: dev.ccvb.bridge.pair
             CFBundleURLSchemes:
               - ccvb
+  BridgeTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: BridgeTests
+    dependencies:
+      - target: Bridge
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ccvb.bridge.tests
+  BridgeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: BridgeUITests
+    dependencies:
+      - target: Bridge
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ccvb.bridge.uitests
+        TEST_TARGET_NAME: Bridge

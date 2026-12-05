@@ -17,23 +17,28 @@ on:
 
 jobs:
   build:
-    name: Build (simulator, unsigned)
+    name: Build and test (simulator)
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Xcode version
         run: xcodebuild -version
       - name: Build
         run: ios/ci/build.sh
-      - name: Keep the build log
+      - name: Test (unit + end-to-end UI test against the real daemon)
+        run: ios/ci/test.sh
+      - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ios-build-log
-          path: ios/build.log
+          name: ios-logs
+          path: |
+            ios/build.log
+            ios/test.log
+            ios/daemon.log
           retention-days: 7
 
   testflight:
@@ -50,7 +55,7 @@ jobs:
       BUNDLE_ID: ${{ vars.BUNDLE_ID }}
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Check secrets
         run: |
           missing=0
