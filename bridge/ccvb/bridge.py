@@ -64,8 +64,8 @@ class Bridge:
         self._tasks: set[asyncio.Task] = set()
         self._load_history()
 
-    def _spawn(self, coro) -> None:
-        """Run slow work (LLM narration) without holding up hook processing."""
+    def spawn(self, coro) -> None:
+        """Run slow work (LLM calls) in the background; failures become a one-line error."""
         async def guarded():
             try:
                 await coro
@@ -170,13 +170,13 @@ class Bridge:
             if text:
                 s.last_message = text
             if not spawned and self.reg.away:
-                self._spawn(self._narrate(s, "finished a turn", text))
+                self.spawn(self._narrate(s, "finished a turn", text))
         elif name == "Notification":
             ntype = ev.get("notification_type", "")
             if ntype in NEEDS_YOU or (not ntype and "permission" in (ev.get("message") or "").lower()):
                 s.status = WAITING
                 if self.reg.away and not spawned:
-                    self._spawn(self._narrate(s, "needs you", ev.get("message") or "", notification=True))
+                    self.spawn(self._narrate(s, "needs you", ev.get("message") or "", notification=True))
         self.reg.save()
 
     async def _maybe_auto_back(self, s: Session, prompt: str) -> None:

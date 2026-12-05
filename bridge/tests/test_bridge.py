@@ -328,3 +328,47 @@ async def test_end_to_end_real_hook_process_into_daemon(env, fake_api):
     finally:
         await d.stop()
     assert not (env.tmp / "d.sock").exists()
+
+
+async def test_telegram_accepts_only_you_and_replies(env, fake_api):
+    from ccvb.telegram import TelegramChannel
+    me, stranger = 111, 999
+    sent, polls = [], []
+    updates = [
+        {"update_id": 5, "message": {"from": {"id": stranger}, "text": "/away"}},
+        {"update_id": 6, "message": {"from": {"id": me}, "text": "/start"}},
+        {"update_id": 7, "message": {"from": {"id": me}, "text": "status"}},
+    ]
+
+    async def get_updates(request):
+        body = await request.json()
+        polls.append(body["offset"])
+        batch = [u for u in updates if u["update_id"] >= body["offset"]]
+        if not batch:
+            await asyncio.sleep(0.05)
+        return web.json_response({"ok": True, "result": batch})
+
+    async def send_message(request):
+        sent.append(await request.json())
+        return web.json_response({"ok": True, "result": {}})
+
+    app = web.Application()
+    app.router.add_post("/botTOKEN/getUpdates", get_updates)
+    app.router.add_post("/botTOKEN/sendMessage", send_message)
+    server = TestServer(app)
+    await server.start_server()
+    b, out = make_bridge(env, fake_api([]))
+    tg = TelegramChannel(b, "TOKEN", me, api_base=str(server.make_url("")))
+    task = asyncio.create_task(tg.run())
+    try:
+        await wait_for(lambda: len(sent) >= 2)
+        await b.drain()
+        assert not env.registry.away, "a stranger's /away must be ignored"
+        assert all(m["chat_id"] == me for m in sent)
+        assert sent[0]["text"].startswith("Connected.")
+        assert sent[1]["text"].startswith("Away mode is off.")
+        await wait_for(lambda: polls and polls[-1] == 8)  # offsets advance past handled updates
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await server.close()

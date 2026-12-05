@@ -126,7 +126,7 @@ class Daemon:
             await b.set_away(bool(msg.get("on")))
             return {"ok": True, "away": self.registry.away}
         if cmd == "say":
-            asyncio.create_task(b.handle_input(str(msg.get("text", "")), source="cli"))
+            b.spawn(b.handle_input(str(msg.get("text", "")), source="cli"))
             return {"ok": True}
         if cmd == "ping":
             from .channels import Outbound, INFO

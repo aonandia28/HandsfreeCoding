@@ -16,12 +16,13 @@ from .channels import Outbound, ERROR, INFO
 
 log = logging.getLogger("ccvb.telegram")
 
-API = "https://api.telegram.org/bot{token}/{method}"
+API_BASE = "https://api.telegram.org"
 
 
 class TelegramChannel:
-    def __init__(self, bridge: Bridge, token: str, user_id: int):
+    def __init__(self, bridge: Bridge, token: str, user_id: int, api_base: str = API_BASE):
         self.bridge = bridge
+        self.api_base = api_base.rstrip("/")
         self.token = token
         self.user_id = int(user_id)
         self.offset = 0
@@ -30,7 +31,7 @@ class TelegramChannel:
 
     async def _call(self, method: str, **params):
         assert self.session
-        async with self.session.post(API.format(token=self.token, method=method), json=params,
+        async with self.session.post(f"{self.api_base}/bot{self.token}/{method}", json=params,
                                      timeout=aiohttp.ClientTimeout(total=70)) as r:
             data = await r.json(content_type=None)
             if not data.get("ok"):
@@ -73,6 +74,6 @@ class TelegramChannel:
                         await self.bridge.emit(Outbound(INFO, "Connected. /away to start getting updates, /back to stop.", listen=False))
                         continue
                     if text:
-                        asyncio.create_task(self.bridge.handle_input(text, source="telegram"))
+                        self.bridge.spawn(self.bridge.handle_input(text, source="telegram"))
         finally:
             await self.session.close()
