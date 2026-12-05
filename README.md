@@ -42,6 +42,8 @@ ccvb setup                           # writes config, installs hooks, installs +
 ccvb doctor                          # everything should say ok (it makes one real Claude API call)
 ```
 
+No `ant` yet? Install it from the [CLI quickstart](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) (Linux), or with Go: `go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest`. Or skip it and put an API key from [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys) in `~/.config/ccvb/env` as `ANTHROPIC_API_KEY=...`.
+
 The relay agent calls the Claude API (Claude Opus 5.5 at low effort, with server-side refusal fallbacks on). That usage is billed to the API account `ant auth login` signs into, separately from your Claude Code subscription. If Claude Code ever warns that its own `/login` is expiring, run `/login` in Claude Code right away. Otherwise it can quietly switch to this API sign-in and bill your Claude Code usage to the API account.
 
 Then connect the phone:

@@ -337,6 +337,8 @@ class Bridge:
                 p.future.cancel()
 
     async def _ask_aloud(self, s: Session, p: PendingPermission) -> None:
+        if p.future.done():
+            return  # already answered at the desk
         update = await self._narrate(
             s, "is asking permission", f"Claude Code wants to {p.summary}. Approve or deny?",
             notification=True,
