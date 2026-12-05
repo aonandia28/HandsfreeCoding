@@ -39,7 +39,7 @@ git clone https://github.com/aonandia28/HandsfreeCoding && cd HandsfreeCoding
 pipx install './bridge[qr]'          # or: python3 -m venv ~/.ccvb && ~/.ccvb/bin/pip install './bridge[qr]'
 ant auth login                       # Claude API access for the relay (or put ANTHROPIC_API_KEY=... in ~/.config/ccvb/env)
 ccvb setup                           # writes config, installs hooks, installs + starts the service
-ccvb doctor                          # everything should say ok (it makes one real Claude API call)
+ccvb doctor                          # everything should say ok (sends one tiny real relay request, about 1 cent)
 ```
 
 No `ant` yet? Install it from the [CLI quickstart](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart) (Linux), or with Go: `go install github.com/anthropics/anthropic-cli/v2/cmd/ant@latest`. Or skip it and put an API key from [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys) in `~/.config/ccvb/env` as `ANTHROPIC_API_KEY=...`.

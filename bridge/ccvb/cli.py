@@ -195,13 +195,25 @@ def cmd_rotate_token(args) -> None:
     print("New token generated. Restart the service and re-pair: systemctl --user restart ccvb && ccvb pair")
 
 
-def _check_api(cfg) -> tuple[bool, str, str]:
-    """One cheap authenticated call, so 'ok' means the relay will actually work."""
+def _check_api(cfg, client=None) -> tuple[bool, str, str]:
+    """One real relay request with the exact production settings (about a cent), so
+    'ok' means the relay will work and a bad setting shows up now, not on a walk."""
     import anthropic
-    from .relay import _api_error_line
+    from .relay import Relay, _api_error_line
+
+    async def go():
+        relay = Relay(cfg.relay, {}, client=client)
+        relay.messages = [{"role": "user", "content": (
+            "[USER] (focus: none)\nThis is a setup check. Reply with just: ok\n\n[SESSIONS]\nNo sessions yet.")}]
+        if client is not None:
+            return await relay._create()
+        async with anthropic.AsyncAnthropic(timeout=30, max_retries=1) as c:
+            relay.client = c
+            return await relay._create()
+
     try:
-        anthropic.Anthropic(timeout=15, max_retries=0).models.retrieve(cfg.relay.model)
-        return True, f"Claude API works (model {cfg.relay.model})", ""
+        asyncio.run(go())
+        return True, f"relay works (Claude API, {cfg.relay.model}, effort {cfg.relay.effort})", ""
     except Exception as e:  # noqa: BLE001
         return False, "", _api_error_line(e)
 

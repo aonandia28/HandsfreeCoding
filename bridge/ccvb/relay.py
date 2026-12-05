@@ -161,7 +161,15 @@ def _api_error_line(e: Exception) -> str:
     if isinstance(e, anthropic.RateLimitError):
         return "relay is rate limited by the Claude API; try again in a minute"
     if isinstance(e, anthropic.APIStatusError):
-        return f"relay got a Claude API error {e.status_code}"
+        detail = ""
+        body = getattr(e, "body", None)
+        if isinstance(body, dict):
+            err = body.get("error") if isinstance(body.get("error"), dict) else body
+            detail = str(err.get("message") or "")
+        detail = " ".join(detail.split())
+        if len(detail) > 140:
+            detail = detail[:139] + "…"
+        return f"relay got a Claude API error {e.status_code}" + (f": {detail}" if detail else "")
     if isinstance(e, anthropic.APIConnectionError):
         return "relay can't reach the Claude API; the PC may be offline"
     return f"relay failed: {type(e).__name__}"

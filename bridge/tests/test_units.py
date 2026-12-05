@@ -236,3 +236,22 @@ def test_transcript_from_real_claude_code_2_1_337():
     assert t.commands == ["touch typed.txt"] and t.failed_commands == [] and t.tool_errors == 0
     assert t.last_text.startswith("I ran `touch typed.txt`")
     assert "Commands run: touch typed.txt" in t.describe("/home/dev/code/proj")
+
+
+def test_doctor_api_check_uses_the_real_relay_request(tmp_path):
+    import anthropic
+    import httpx2 as httpx
+    from ccvb.cli import _check_api
+    from conftest import FakeClient, response, text_block
+    cfg = cfgmod.Config()
+    ok_client = FakeClient([response(text_block("ok"))])
+    good, line, _ = _check_api(cfg, client=ok_client)
+    assert good and "relay works" in line
+    call = ok_client.messages.calls[0]
+    assert call["output_config"] == {"effort": "low"} and call["fallbacks"] == "default"
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    bad = anthropic.BadRequestError("bad", response=httpx.Response(400, request=req),
+                                    body={"type": "error", "error": {"type": "invalid_request_error",
+                                                                      "message": "fallbacks: unknown value"}})
+    good, _, err = _check_api(cfg, client=FakeClient([bad]))
+    assert not good and err == "relay got a Claude API error 400: fallbacks: unknown value"
