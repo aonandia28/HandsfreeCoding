@@ -2,7 +2,7 @@
 # Unit tests + an end-to-end UI test in the iOS Simulator against the real Python
 # daemon running on this runner. Failures become GitHub annotations.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 ROOT="$(cd .. && pwd)"
 TMP="${RUNNER_TEMP:-/tmp}"
 

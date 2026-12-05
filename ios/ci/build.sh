@@ -2,7 +2,7 @@
 # Build for the iOS Simulator without signing. Compiler errors become GitHub
 # annotations so they show on the commit's checks.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 xcodegen generate || exit 1
 LOG=build.log
 xcodebuild -project Bridge.xcodeproj -scheme Bridge -configuration Debug \

@@ -118,7 +118,7 @@ async def test_tmux_typing_into_live_terminal(env, runner, tmp_path):
         assert out.read_text().strip() == "run the tests then commit"
         assert read_log(env.log) == []  # no headless run
         s.status = WAITING
-        with pytest.raises(DeliveryError, match="waiting on a prompt"):
+        with pytest.raises(DeliveryError, match="stuck on a prompt"):
             await r.deliver(s, "x")
         s.status = IDLE
         s.attached.tmux_pane = "%999"

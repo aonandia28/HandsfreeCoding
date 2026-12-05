@@ -38,7 +38,7 @@ git clone https://github.com/aonandia28/HandsfreeCoding && cd HandsfreeCoding
 pipx install './bridge[qr]'          # or: python3 -m venv ~/.ccvb && ~/.ccvb/bin/pip install './bridge[qr]'
 ant auth login                       # Claude API access for the relay (or put ANTHROPIC_API_KEY=... in ~/.config/ccvb/env)
 ccvb setup                           # writes config, installs hooks, installs + starts the service
-ccvb doctor                          # everything should say ok
+ccvb doctor                          # everything should say ok (it makes one real Claude API call)
 ```
 
 The relay agent calls the Claude API (Claude Opus 5.5 at low effort, with server-side refusal fallbacks on). That usage is billed to the API account `ant auth login` signs into, separately from your Claude Code subscription. If Claude Code ever warns that its own `/login` is expiring, run `/login` in Claude Code right away. Otherwise it can quietly switch to this API sign-in and bill your Claude Code usage to the API account.
@@ -67,7 +67,7 @@ You need the Bridge app on the phone. There are two ways to get it.
 5. Under **Actions, iOS app, Run workflow**, tick "Upload a build to TestFlight".
 6. In App Store Connect, add yourself as an internal tester under TestFlight. Install TestFlight on the iPhone and install Bridge from it.
 
-The workflow uses Xcode's cloud-managed signing with your API key, so you never handle certificates or provisioning profiles.
+The workflow builds an unsigned archive, then Xcode signs it with Apple's cloud-managed distribution certificate using your API key and uploads it. You never handle certificates or provisioning profiles, and no registered device is needed. If that fails, it retries with a development-signed archive, which needs one registered device (your iPhone's UDID under **Certificates, Identifiers & Profiles, Devices**). Every failure ends with one error annotation on the run saying what broke.
 
 **With a Mac:** `brew install xcodegen && cd ios && xcodegen generate && open Bridge.xcodeproj`, select your team, and run it on the phone.
 
@@ -133,7 +133,8 @@ ccvb say "what's going on"           # talk to the relay from the terminal
 | "Can't find your PC. Is Tailscale on?" | Turn on Tailscale on the phone, and check the PC is up |
 | "PC refused. Is ccvb running and `tailscale serve` set?" | `systemctl --user status ccvb`, then `ccvb pair` |
 | "Token rejected" | Run `ccvb pair` and scan again |
-| "relay can't authenticate with the Claude API" | `ant auth login`, or set `ANTHROPIC_API_KEY` in `~/.config/ccvb/env` |
+| "relay has no Claude API credentials" | `ant auth login` on the PC, or set `ANTHROPIC_API_KEY` in `~/.config/ccvb/env`, then `systemctl --user restart ccvb` |
+| "relay can't authenticate with the Claude API" | Key or sign-in is invalid or expired: `ant auth login` again, or replace the key |
 | "... is open in a terminal (not tmux), continuing in a forked copy" | Expected. Run claude inside tmux to steer the live session instead |
 | No updates at all | Check that away mode is on, then run `ccvb hooks status` |
 

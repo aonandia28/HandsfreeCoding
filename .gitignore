@@ -12,7 +12,5 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 ios/Bridge/Info.plist
-ios/build.log
 ios/diagnostics.txt
-ios/test.log
-ios/daemon.log
+ios/*.log

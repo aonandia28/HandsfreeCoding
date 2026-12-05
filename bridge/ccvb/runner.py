@@ -282,7 +282,8 @@ class Runner:
         att = session.attached
         if session.status == WAITING:
             raise DeliveryError(
-                f"{session.label} is waiting on a prompt in the terminal; answer it there or tell me approve or deny later"
+                f"{session.label} is stuck on a prompt in its terminal and needs you at the desk; "
+                "answering prompts from the phone isn't built yet"
             )
         if not shutil.which("tmux"):
             raise DeliveryError("tmux isn't installed but the session claims a tmux pane")

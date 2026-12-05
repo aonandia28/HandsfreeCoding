@@ -30,15 +30,14 @@ jobs:
         run: ios/ci/build.sh
       - name: Test (unit + end-to-end UI test against the real daemon)
         run: ios/ci/test.sh
+      - name: Archive for iPhone (unsigned, proves the TestFlight build compiles)
+        run: ios/ci/archive.sh
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ios-logs
-          path: |
-            ios/build.log
-            ios/test.log
-            ios/daemon.log
+          path: ios/*.log
           retention-days: 7
 
   testflight:
