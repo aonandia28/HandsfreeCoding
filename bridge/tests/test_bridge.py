@@ -520,3 +520,20 @@ async def test_permission_end_to_end_real_hook_process(env, fake_api):
     finally:
         d.registry.set_away(False)
         await d.stop()
+
+
+async def test_long_typed_text_wrapped_by_claude_code_still_counts_as_ours(env, fake_api, fake_terminal):
+    """Real Claude Code 2.1.337 wraps long typed text in <pasted_content> tags in UserPromptSubmit."""
+    b, out = make_bridge(env, fake_api([]))
+    p, start = fake_terminal()
+    cwd = str(env.projects / "api")
+    await b.handle_hook(hook("SessionStart", cwd=cwd, proc={"pid": p.pid, "starttime": start, "headless": False},
+                             tmux={"socket": "/tmp/x", "pane": "%0"}))
+    env.registry.set_away(True)
+    long_text = "Reply with OK. " + " ".join(f"item{i} is fine." for i in range(160))
+    b._typed["s-api"] = [(" ".join(long_text.split()), time.time())]
+    wrapped = '\n\n<pasted_content id="b72b">\n' + long_text + "\n</pasted_content>"
+    await b.handle_hook(hook("UserPromptSubmit", cwd=cwd, prompt=wrapped))
+    assert env.registry.away, "the bridge's own typing must not switch away mode off"
+    await b.handle_hook(hook("UserPromptSubmit", cwd=cwd, prompt="something I typed myself"))
+    assert not env.registry.away

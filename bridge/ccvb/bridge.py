@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -37,6 +38,14 @@ YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "
 NO = {"no", "nope", "nah", "no thanks", "don't", "dont", "don't do it"}
 DEFAULT_DENIAL = ("The developer denied this from their phone. Don't retry it or work around it. "
                   "Finish up and say what you'd need to continue.")
+
+
+# Claude Code wraps long typed or pasted text in these tags before UserPromptSubmit sees it.
+_PASTE_TAG = re.compile(r"</?pasted_content\b[^>]*>")
+
+
+def _norm_prompt(text: str) -> str:
+    return " ".join(_PASTE_TAG.sub(" ", text or "").split())
 
 
 def _home(p: str) -> str:
@@ -239,10 +248,10 @@ class Bridge:
 
     async def _maybe_auto_back(self, s: Session, prompt: str) -> None:
         now = time.time()
-        flat = " ".join(prompt.split())
+        flat = _norm_prompt(prompt)
         recent = [(t, at) for t, at in self._typed.get(s.id, []) if now - at < 3600]
         for i, (t, _) in enumerate(recent):
-            if t == flat:
+            if t == flat or (len(t) >= 20 and t in flat):
                 del recent[i]
                 self._typed[s.id] = recent
                 return  # that was us typing into tmux
