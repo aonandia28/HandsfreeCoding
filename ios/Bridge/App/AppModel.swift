@@ -26,6 +26,11 @@ final class AppModel: ObservableObject {
     private var lastLocalToggle = Date.distantPast
     private var stopWhenIdle = false
     private var replyTimeout: DispatchWorkItem?
+    // Outage announcements: say it once if the PC stays unreachable for a while.
+    private var outageWork: DispatchWorkItem?
+    private var announcedOutage = false
+    private var lastDropReason = ""
+    static let outageGrace: TimeInterval = 20
     private var bag = Set<AnyCancellable>()
 
     var awayActive: Bool { voice.isRunning }
@@ -37,6 +42,10 @@ final class AppModel: ObservableObject {
         client.onIncoming = { [weak self] incoming in self?.handle(incoming) }
         client.lastSeenId = { [weak self] in self?.settings.lastSeenId ?? 0 }
         client.onConnected = { [weak self] in self?.connected() }
+        client.$status
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] status in self?.connectionChanged(status) }
+            .store(in: &bag)
         voice.onPushToTalk = { [weak self] in self?.pushToTalk() }
         voice.onWake = { [weak self] words in self?.heard(words) }
         voice.onProblem = { [weak self] message in self?.problem(message, speak: true) }
@@ -55,6 +64,38 @@ final class AppModel: ObservableObject {
         if let away = pendingAway {
             client.send(["type": "away", "on": away])
             pendingAway = nil
+        }
+    }
+
+    /// Never leave you in silence: if the PC is unreachable for a while during away
+    /// mode, say so once, and say when it's back.
+    private func connectionChanged(_ status: BridgeClient.Status) {
+        switch status {
+        case .connected:
+            outageWork?.cancel()
+            outageWork = nil
+            if announcedOutage {
+                announcedOutage = false
+                say("Reconnected to the PC.")
+            }
+        case .disconnected(let why):
+            lastDropReason = why
+            guard outageWork == nil, !announcedOutage, why != "Disconnected" else { return }
+            let work = DispatchWorkItem { [weak self] in
+                guard let self = self else { return }
+                self.outageWork = nil
+                guard self.client.status != .connected, self.voice.isRunning else { return }
+                self.announcedOutage = true
+                self.problem("Lost the PC. \(self.lastDropReason)", speak: true)
+            }
+            outageWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + AppModel.outageGrace, execute: work)
+        case .connecting:
+            break  // reconnect attempts flip between connecting and disconnected; keep the timer
+        case .notPaired:
+            outageWork?.cancel()
+            outageWork = nil
+            announcedOutage = false
         }
     }
 
@@ -315,6 +356,14 @@ final class AppModel: ObservableObject {
 
     private func append(_ role: FeedItem.Role, _ text: String) {
         feed.append(FeedItem(serverId: nil, role: role, text: text, session: "", date: Date()))
+    }
+
+    /// Speak a short local status line (no mic afterwards).
+    private func say(_ text: String) {
+        append(.info, text)
+        guard voice.isRunning else { return }
+        queue.append(BridgeMessage(id: 0, kind: "info", text: text))
+        pump()
     }
 
     private func problem(_ message: String, speak: Bool) {

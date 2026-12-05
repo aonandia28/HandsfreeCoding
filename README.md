@@ -79,6 +79,7 @@ On first launch, scan the `ccvb pair` QR code with the **Camera app** and tap "O
 2. When a session finishes, you hear something like: *"api: added rate limiting to login, tests pass. Claude asks whether signup should get it too."* A rising tone means the mic is open.
 3. Answer naturally: *"yes, and make the limit configurable."* The relay sends a clean instruction and confirms: *"Sent to api: ..."*. A falling tone means it heard nothing.
 4. Back at the desk: type into any session and away mode switches off automatically. Or tap the card, or run `ccvb away off`.
+5. If the PC is unreachable for 20 seconds while you're away, you hear *"Problem. Lost the PC"* and the reason, then *"Reconnected to the PC"* when it's back. Anything you said in the meantime is sent when it reconnects (if that's within two minutes), and updates you missed are read out.
 
 Things you can say:
 
@@ -136,6 +137,7 @@ ccvb say "what's going on"           # talk to the relay from the terminal
 | "relay has no Claude API credentials" | `ant auth login` on the PC, or set `ANTHROPIC_API_KEY` in `~/.config/ccvb/env`, then `systemctl --user restart ccvb` |
 | "relay can't authenticate with the Claude API" | Key or sign-in is invalid or expired: `ant auth login` again, or replace the key |
 | "... is open in a terminal (not tmux), continuing in a forked copy" | Expected. Run claude inside tmux to steer the live session instead |
+| "... is stuck on a prompt in its terminal" | The session is waiting on a permission prompt. Answer it at the desk. Phone approvals are on the roadmap |
 | No updates at all | Check that away mode is on, then run `ccvb hooks status` |
 
 Config lives in `~/.config/ccvb/config.toml`:
