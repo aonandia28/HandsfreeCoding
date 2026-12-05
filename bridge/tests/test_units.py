@@ -226,3 +226,13 @@ def test_unit_text_mentions_module():
     t = install.unit_text("/opt/venv/bin/python")
     assert "ExecStart=/opt/venv/bin/python -m ccvb run" in t
     assert "Restart=always" in t
+
+
+def test_transcript_from_real_claude_code_2_1_337():
+    """Rows captured from a real Claude Code 2.1.337 session (trimmed to user/assistant)."""
+    f = Path(__file__).with_name("fixtures") / "claude_2.1.337_transcript.jsonl"
+    t = transcript.last_turn(str(f))
+    assert t.prompt == "Use the Bash tool to run exactly this command and nothing else: touch typed.txt"
+    assert t.commands == ["touch typed.txt"] and t.failed_commands == [] and t.tool_errors == 0
+    assert t.last_text.startswith("I ran `touch typed.txt`")
+    assert "Commands run: touch typed.txt" in t.describe("/home/dev/code/proj")

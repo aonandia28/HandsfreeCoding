@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 from dataclasses import dataclass, field
 
@@ -79,7 +80,7 @@ def last_turn(path: str) -> TurnActivity:
     for i in range(len(entries) - 1, -1, -1):
         p = _is_real_prompt(entries[i])
         if p is not None:
-            act.prompt = p.strip()
+            act.prompt = " ".join(re.sub(r"</?pasted_content\b[^>]*>", " ", p).split())
             start = i + 1
             break
     pending: dict[str, str] = {}  # tool_use_id -> bash command
