@@ -8,6 +8,7 @@ import logging
 import os
 import time
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -25,11 +26,59 @@ Sink = Callable[[Outbound], Awaitable[None]]
 NEEDS_YOU = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input"}
 HISTORY_MAX = 200
 MAX_EVENT_MESSAGE_CHARS = 6000
+PERMISSION_TIMEOUT = 570.0  # answer before the hook's own 600s limit
+PERMISSION_NOTIFY_GRACE = 2.0  # wait for PermissionRequest before narrating a permission Notification
+
+APPROVE = {"approve", "approved", "approve it", "allow", "allow it", "yes approve", "yes, approve",
+           "go ahead and approve", "permission granted"}
+DENY = {"deny", "denied", "deny it", "reject", "reject it", "don't allow", "dont allow", "do not allow",
+        "don't allow it", "permission denied"}
+YES = {"yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "yes please"}
+NO = {"no", "nope", "nah", "no thanks", "don't", "dont", "don't do it"}
+DEFAULT_DENIAL = ("The developer denied this from their phone. Don't retry it or work around it. "
+                  "Finish up and say what you'd need to continue.")
 
 
 def _home(p: str) -> str:
     h = os.path.expanduser("~")
     return "~" + p[len(h):] if p.startswith(h) else p
+
+
+def _clip(text: str, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def describe_tool(tool: str, inp: dict) -> str:
+    """Short, speakable description of what Claude Code wants to do."""
+    inp = inp if isinstance(inp, dict) else {}
+    if tool == "Bash":
+        return f"run {_clip(inp.get('command', ''), 300)}"
+    if tool in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
+        path = inp.get("file_path") or inp.get("notebook_path") or "a file"
+        return f"{'write' if tool == 'Write' else 'edit'} {_home(str(path))}"
+    if tool == "WebFetch":
+        return f"fetch {_clip(inp.get('url', ''), 200)}"
+    if tool == "WebSearch":
+        return f"search the web for {_clip(inp.get('query', ''), 200)}"
+    if tool.startswith("mcp__"):
+        parts = tool.split("__")
+        return f"use {parts[-1]} from {parts[1] if len(parts) > 2 else 'a connector'}"
+    detail = _clip(json.dumps(inp), 200) if inp else ""
+    return f"use {tool}" + (f" with {detail}" if detail else "")
+
+
+@dataclass
+class PendingPermission:
+    id: int
+    session_id: str
+    label: str
+    tool: str
+    summary: str
+    headless: bool
+    created: float
+    future: asyncio.Future
+    asked_id: int = 0  # id of the update that asked you
 
 
 def _first_sentences(text: str, n: int = 2, limit: int = 300) -> str:
@@ -62,6 +111,9 @@ class Bridge:
         # typed text while busy and submit it much later, so match by text, not timing.
         self._typed: dict[str, list[tuple[str, float]]] = {}
         self._tasks: set[asyncio.Task] = set()
+        self.pending: dict[int, PendingPermission] = {}
+        self._next_permission = 1
+        self._last_permission_at: dict[str, float] = {}
         self._load_history()
 
     def spawn(self, coro) -> None:
@@ -153,16 +205,19 @@ class Bridge:
             if s.status == ENDED:
                 s.status = IDLE
         elif name == "SessionEnd":
+            self._settle_pending(sid)
             proc = msg.get("proc")
             if s.attached and (not proc or proc.get("pid") == s.attached.pid):
                 s.attached = None
             if not spawned:
                 s.status = ENDED
         elif name == "UserPromptSubmit":
+            self._settle_pending(sid)
             s.status = BUSY
             if not spawned:
                 await self._maybe_auto_back(s, ev.get("prompt") or "")
         elif name == "Stop":
+            self._settle_pending(sid)
             s.status = IDLE
             text = ev.get("last_assistant_message") or ""
             if not text and s.transcript_path:
@@ -176,7 +231,10 @@ class Bridge:
             if ntype in NEEDS_YOU or (not ntype and "permission" in (ev.get("message") or "").lower()):
                 s.status = WAITING
                 if self.reg.away and not spawned:
-                    self.spawn(self._narrate(s, "needs you", ev.get("message") or "", notification=True))
+                    if ntype == "permission_prompt" or not ntype:
+                        self.spawn(self._narrate_unless_asked(s, ev.get("message") or ""))
+                    else:
+                        self.spawn(self._narrate(s, "needs you", ev.get("message") or "", notification=True))
         self.reg.save()
 
     async def _maybe_auto_back(self, s: Session, prompt: str) -> None:
@@ -206,7 +264,7 @@ class Bridge:
         return "\n".join(lines)
 
     async def _narrate(self, s: Session, what: str, message: str, notification: bool = False,
-                       extra: str = "") -> None:
+                       extra: str = "", fallback: str = "") -> Outbound:
         activity = ""
         if not notification and s.transcript_path:
             try:
@@ -220,15 +278,118 @@ class Bridge:
         if reply.text:
             s.last_summary = reply.text
             self.reg.save()
-            await self.emit(Outbound(UPDATE, reply.text, session=s.label, session_id=s.id))
-            return
+            return await self.emit(Outbound(UPDATE, reply.text, session=s.label, session_id=s.id))
         # Relay down: still tell them something useful, plus why.
-        raw = f"{s.label} {what}: {_first_sentences(message) or 'no message'}"
+        raw = fallback or f"{s.label} {what}: {_first_sentences(message) or 'no message'}"
         s.last_summary = raw
         self.reg.save()
-        await self.emit(Outbound(UPDATE, raw, session=s.label, session_id=s.id))
+        update = await self.emit(Outbound(UPDATE, raw, session=s.label, session_id=s.id))
         await self.emit(Outbound(ERROR, reply.error or "relay gave no answer", session=s.label,
                                  session_id=s.id, listen=False))
+        return update
+
+    async def _narrate_unless_asked(self, s: Session, message: str) -> None:
+        """A permission Notification usually comes with a PermissionRequest, which asks
+        you properly. Only narrate the Notification if no request shows up."""
+        await asyncio.sleep(PERMISSION_NOTIFY_GRACE)
+        if time.time() - self._last_permission_at.get(s.id, 0) < 60 or self._pending_in(s.id):
+            return
+        await self._narrate(s, "needs you", message, notification=True)
+
+    # -------------------------------------------------------- permissions
+    async def request_permission(self, msg: dict) -> dict:
+        """Called by the daemon for a PermissionRequest hook. Returns {"decision": ...}:
+        "allow", "deny" (+ message) or None for no decision."""
+        try:
+            ev = msg.get("event") or {}
+            sid = ev.get("session_id")
+            if not sid or not self.reg.away:
+                return {"decision": None}
+            s = self.reg.upsert(sid, cwd=ev.get("cwd") or None, transcript_path=ev.get("transcript_path") or None)
+            tool = str(ev.get("tool_name") or "a tool")
+            proc = msg.get("proc") or {}
+            p = PendingPermission(
+                id=self._next_permission, session_id=s.id, label=s.label, tool=tool,
+                summary=describe_tool(tool, ev.get("tool_input") or {}),
+                headless=bool(msg.get("spawned") or proc.get("headless")),
+                created=time.time(), future=asyncio.get_running_loop().create_future(),
+            )
+        except Exception:
+            log.exception("bad permission request")
+            return {"decision": None}
+        self._next_permission += 1
+        self.pending[p.id] = p
+        self._last_permission_at[s.id] = time.time()
+        s.status = WAITING
+        self.reg.state.focus = s.id
+        self.reg.save()
+        self.spawn(self._ask_aloud(s, p))
+        try:
+            return await asyncio.wait_for(asyncio.shield(p.future), PERMISSION_TIMEOUT)
+        except asyncio.TimeoutError:
+            tail = "so it's denied" if p.headless else "so it's waiting for you at the desk"
+            await self.emit(Outbound(INFO, f"{p.label}: no answer on the permission request, {tail}.",
+                                     session=p.label, session_id=p.session_id, listen=False))
+            return {"decision": None}
+        finally:
+            self.pending.pop(p.id, None)
+            if not p.future.done():
+                p.future.cancel()
+
+    async def _ask_aloud(self, s: Session, p: PendingPermission) -> None:
+        update = await self._narrate(
+            s, "is asking permission", f"Claude Code wants to {p.summary}. Approve or deny?",
+            notification=True,
+            extra=("This is a permission request. Say in a few words what it wants to do, flag it briefly if it "
+                   "looks risky or destructive, and end by asking whether to approve or deny."),
+            fallback=f"{s.label} wants to {_clip(p.summary, 160)}. Approve or deny?",
+        )
+        if update is not None:
+            p.asked_id = update.id
+
+    def _pending_in(self, sid: str) -> list[PendingPermission]:
+        return sorted((p for p in self.pending.values() if p.session_id == sid and not p.future.done()),
+                      key=lambda p: p.id)
+
+    def _settle_pending(self, sid: str) -> None:
+        """The session moved on (answered at the desk, new prompt, turn ended)."""
+        for p in self._pending_in(sid):
+            p.future.set_result({"decision": None})
+
+    def _find_pending(self, ref: str) -> PendingPermission | None:
+        open_ = sorted((p for p in self.pending.values() if not p.future.done()), key=lambda p: p.id)
+        if not open_:
+            return None
+        if ref:
+            s = self.reg.resolve(ref)
+            matches = [p for p in open_ if s and p.session_id == s.id]
+            return matches[0] if matches else None
+        if len(open_) == 1:
+            return open_[0]
+        focus = [p for p in open_ if p.session_id == self.reg.state.focus]
+        return focus[0] if focus else None
+
+    def _last_question_id(self) -> int:
+        for m in reversed(self.history):
+            if m.kind in (UPDATE, REPLY):
+                return m.id
+        return 0
+
+    def answer_permission(self, p: PendingPermission, allow: bool, message: str = "") -> str:
+        if p.future.done():
+            raise DeliveryError(f"{p.label}'s permission request is already settled")
+        if allow:
+            p.future.set_result({"decision": "allow"})
+        else:
+            p.future.set_result({"decision": "deny", "message": message.strip() or DEFAULT_DENIAL})
+        s = self.reg.get(p.session_id)
+        if s and s.status == WAITING and not self._pending_in(s.id):
+            s.status = BUSY
+            self.reg.save()
+        short = _clip(p.summary, 100)
+        if allow:
+            return f"Approved. {p.label} can {short}."
+        return f"Denied. {p.label} won't {short}." + (" I passed on what to do instead." if message.strip() else "")
 
     async def on_run_result(self, res: RunResult) -> None:
         s = self.reg.get(res.session_id) if res.session_id else None
@@ -271,6 +432,15 @@ class Bridge:
             for prefix in ("/direct ", "direct:", "direct "):
                 if low.startswith(prefix):
                     return await self._direct(text[len(prefix):].strip())
+            p = self._find_pending("")
+            if p:
+                just_asked = p.asked_id and p.asked_id == self._last_question_id()
+                if low in APPROVE or (just_asked and low in YES):
+                    return await self.emit(Outbound(INFO, self.answer_permission(p, True), session=p.label,
+                                                    session_id=p.session_id, listen=False))
+                if low in DENY or (just_asked and low in NO):
+                    return await self.emit(Outbound(INFO, self.answer_permission(p, False), session=p.label,
+                                                    session_id=p.session_id, listen=False))
         except DeliveryError as e:
             return await self.emit(Outbound(ERROR, str(e), listen=False))
 
@@ -304,6 +474,9 @@ class Bridge:
                 text += f" Working: {', '.join(busy)}."
             text += " I'll tell you when sessions need you."
         else:
+            for p in list(self.pending.values()):
+                if not p.future.done():
+                    p.future.set_result({"decision": None})
             text = "Away mode off. Updates paused until you turn it back on."
         await self.emit(Outbound(INFO, text, listen=False))
 
@@ -322,7 +495,17 @@ class Bridge:
             s = self.reg.resolve(inp.get("session", ""))
             if not s:
                 raise DeliveryError(f"no session called {inp.get('session')!r}")
+            waiting = self._pending_in(s.id)
+            if waiting:
+                raise DeliveryError(f"{s.label} is waiting for permission to {_clip(waiting[0].summary, 120)}; "
+                                    "answer that with answer_permission first")
             return await self._deliver(s, inp.get("instruction", ""))
+
+        async def answer_permission(inp):
+            p = self._find_pending(inp.get("session", ""))
+            if not p:
+                raise DeliveryError(f"nothing is waiting for permission in {inp.get('session') or 'any session'}")
+            return self.answer_permission(p, bool(inp.get("allow")), str(inp.get("message") or ""))
 
         async def start_session(inp):
             return await self.runner.start_new(inp.get("project", ""), inp.get("instruction", ""))
@@ -344,6 +527,7 @@ class Bridge:
 
         return {
             "send_instruction": send_instruction,
+            "answer_permission": answer_permission,
             "start_session": start_session,
             "get_last_output": get_last_output,
             "list_projects": list_projects,
@@ -371,6 +555,8 @@ class Bridge:
             age = int((time.time() - s.updated_at) / 60)
             line = (f"- {s.label}{mark} (id {s.id[:8]}): {s.status}, {self._where(s)}, "
                     f"folder {_home(s.cwd)}, last activity {age} min ago")
+            for p in self._pending_in(s.id):
+                line += f". WAITING FOR PERMISSION to {_clip(p.summary, 200)} (use answer_permission)"
             if s.last_summary:
                 line += f". Last update: {s.last_summary[:200]}"
             lines.append(line)

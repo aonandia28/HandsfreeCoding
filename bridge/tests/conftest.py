@@ -29,6 +29,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("CCVB_STATE_DIR", str(state))
     monkeypatch.setenv("CCVB_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("CCVB_SOCKET", str(tmp_path / "ccvb.sock"))
+    monkeypatch.setattr("ccvb.bridge.PERMISSION_NOTIFY_GRACE", 0.05)
     cfg = Config()
     cfg.claude.binary = str(FAKE)
     cfg.claude.project_roots = [str(projects)]

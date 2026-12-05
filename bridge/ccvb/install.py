@@ -20,7 +20,11 @@ HOOK_EVENTS = {
     "Notification": True,
     # Sync so it runs before the process exits; the hook itself takes ~50ms.
     "SessionEnd": False,
+    # Sync: its output is the decision. Claude Code runs it alongside its own
+    # dialog; the daemon answers at once unless you're away.
+    "PermissionRequest": False,
 }
+HOOK_TIMEOUTS = {"PermissionRequest": 600}
 
 
 def claude_settings_path() -> Path:
@@ -84,7 +88,7 @@ def add_hooks(data: dict, command: str) -> dict:
     data = strip_hooks(data)
     hooks = data.setdefault("hooks", {})
     for event, background in HOOK_EVENTS.items():
-        entry = {"type": "command", "command": command, "timeout": 5}
+        entry = {"type": "command", "command": command, "timeout": HOOK_TIMEOUTS.get(event, 5)}
         if background:
             entry["async"] = True
         hooks.setdefault(event, []).append({"hooks": [entry]})

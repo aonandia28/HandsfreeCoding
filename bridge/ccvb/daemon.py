@@ -104,10 +104,29 @@ class Daemon:
                     resp = await self._ctl(msg)
                     writer.write((json.dumps(resp) + "\n").encode())
                     await writer.drain()
+                elif msg.get("type") == "permission":
+                    await self._permission(msg, reader, writer)
+                    break
         except (asyncio.TimeoutError, ConnectionError):
             pass
         finally:
             writer.close()
+
+    async def _permission(self, msg: dict, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Hold the PermissionRequest hook's connection until you decide. If the hook
+        goes away first (answered at the desk, or Claude Code gave up), drop it."""
+        decision = asyncio.create_task(self.bridge.request_permission(msg))
+        hangup = asyncio.create_task(reader.read(1))
+        try:
+            done, _ = await asyncio.wait({decision, hangup}, return_when=asyncio.FIRST_COMPLETED)
+            if decision in done:
+                writer.write((json.dumps(decision.result()) + "\n").encode())
+                await writer.drain()
+        finally:
+            for t in (decision, hangup):
+                if not t.done():
+                    t.cancel()
+            await asyncio.gather(decision, hangup, return_exceptions=True)
 
     async def _hook_worker(self) -> None:
         while True:

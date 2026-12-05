@@ -16,9 +16,10 @@ Claude Code (your PC)                      ccvb daemon (your PC)                
 - **Same session, full context.** Replies continue the exact session. If it's open in a terminal inside tmux, the reply gets typed into that terminal.
 - **Multiple sessions.** Every update starts with the project name. Replies go to the session you were just told about unless you name another one.
 - **New sessions from your phone.** "Start a session in web and fix the flaky login test."
+- **Permission prompts by voice.** "api wants to run npm install. Approve?" Answer yes, no, or "no, use pnpm instead".
 - **Only pings you in away mode.** Away mode turns itself off when you type into a session at the desk.
 - **Locked down.** Only your tailnet can reach it, every connection needs a pairing token, and the daemon binds to localhost only.
-- **Never slows Claude Code down.** Hooks run in the background and give up after 300ms if the daemon is down.
+- **Never slows Claude Code down.** Hooks run in the background and give up after 300ms if the daemon is down. The permission hook runs alongside Claude Code's own dialog, so the terminal never waits on your phone.
 - **Clear one-line errors.** "api: claude failed: session file is locked", spoken and shown. Never silence.
 
 ## Repo layout
@@ -78,8 +79,9 @@ On first launch, scan the `ccvb pair` QR code with the **Camera app** and tap "O
 1. Leaving the desk: open Bridge and tap **At the desk** so it switches to **Away mode on**. Pocket the phone. Or run `ccvb away on` on the PC, or say "I'm away" to the relay.
 2. When a session finishes, you hear something like: *"api: added rate limiting to login, tests pass. Claude asks whether signup should get it too."* A rising tone means the mic is open.
 3. Answer naturally: *"yes, and make the limit configurable."* The relay sends a clean instruction and confirms: *"Sent to api: ..."*. A falling tone means it heard nothing.
-4. Back at the desk: type into any session and away mode switches off automatically. Or tap the card, or run `ccvb away off`.
-5. If the PC is unreachable for 20 seconds while you're away, you hear *"Problem. Lost the PC"* and the reason, then *"Reconnected to the PC"* when it's back. Anything you said in the meantime is sent when it reconnects (if that's within two minutes), and updates you missed are read out.
+4. Permission prompts come to you too: *"api wants to run npm install lodash. Approve?"* Say *"yes"*, *"deny"*, or *"no, use pnpm instead"* (Claude Code gets that as its next step). The terminal's own dialog stays up the whole time, so if you're at the desk you can answer there and the phone question is dropped. No answer in about 10 minutes leaves it for the desk (headless runs: denied).
+5. Back at the desk: type into any session and away mode switches off automatically. Or tap the card, or run `ccvb away off`.
+6. If the PC is unreachable for 20 seconds while you're away, you hear *"Problem. Lost the PC"* and the reason, then *"Reconnected to the PC"* when it's back. Anything you said in the meantime is sent when it reconnects (if that's within two minutes), and updates you missed are read out.
 
 Things you can say:
 
@@ -91,6 +93,8 @@ Things you can say:
 | "what's the status" / "sessions" | quick rundown of all sessions |
 | "what exactly did it say?" | the relay reads Claude's full last message |
 | "direct: run the linter" | skips the relay and sends your words verbatim |
+| "yes" / "approve" / "deny" | answers a permission prompt ("yes" and "no" only right after the question) |
+| "no, use pnpm instead" | denies and tells Claude Code what to do instead |
 | "repeat that" | re-reads the last update |
 | "cancel" / "never mind" | does nothing |
 | "I'm back" | away mode off |
@@ -109,7 +113,7 @@ This is the case to watch: a session is still open in a terminal on the PC while
   - `refuse`: does nothing and says why.
 - **Not open anywhere:** `claude -p --resume <id>`. Runs are queued, one at a time per session.
 
-Runs the bridge starts use `permission_mode = "acceptEdits"` by default. Anything that would have asked for permission gets denied, and the relay tells you what was blocked. Set it to `auto` or `bypassPermissions` in the config if you want more autonomy while away.
+Runs the bridge starts use `permission_mode = "acceptEdits"` by default. Anything else that needs permission is asked on your phone while away mode is on. Without an answer it's denied, and the relay tells you what was blocked. Set it to `auto` or `bypassPermissions` in the config if you want more autonomy while away.
 
 ## Security model
 
@@ -117,6 +121,7 @@ Runs the bridge starts use `permission_mode = "acceptEdits"` by default. Anythin
 - Every API and WebSocket call needs the 256-bit pairing token. The token is stored in the iOS Keychain and in `~/.config/ccvb/config.toml` (mode 600). Revoke it with `ccvb rotate-token`.
 - The hook socket is a Unix socket with mode 600.
 - New sessions can only start in folders under your configured `project_roots`.
+- Approving a permission prompt from the phone is as powerful as approving it at the desk. It's behind the same token, and it only happens while away mode is on.
 - The Telegram channel (optional) accepts messages from your numeric user id only. Telegram sees the message text.
 
 ## Troubleshooting
@@ -137,7 +142,8 @@ ccvb say "what's going on"           # talk to the relay from the terminal
 | "relay has no Claude API credentials" | `ant auth login` on the PC, or set `ANTHROPIC_API_KEY` in `~/.config/ccvb/env`, then `systemctl --user restart ccvb` |
 | "relay can't authenticate with the Claude API" | Key or sign-in is invalid or expired: `ant auth login` again, or replace the key |
 | "... is open in a terminal (not tmux), continuing in a forked copy" | Expected. Run claude inside tmux to steer the live session instead |
-| "... is stuck on a prompt in its terminal" | The session is waiting on a permission prompt. Answer it at the desk. Phone approvals are on the roadmap |
+| "... is stuck on a prompt in its terminal" | A prompt the phone can't answer: it appeared before away mode was on, or it isn't a permission prompt. Answer it at the desk |
+| Permission prompts never reach the phone | Run `ccvb hooks install` again (older installs lack the PermissionRequest hook); `ccvb doctor` flags it |
 | No updates at all | Check that away mode is on, then run `ccvb hooks status` |
 
 Config lives in `~/.config/ccvb/config.toml`:
@@ -167,7 +173,7 @@ user_id = 0
 
 ## Roadmap
 
-- Approve or deny Claude Code permission prompts by voice
+- "Always allow" for a permission prompt from the phone
 - APNs push to wake the app when iOS has killed it
 - Phone-call mode (CallKit) for a real back-and-forth conversation
 - Natural neural voices for replies

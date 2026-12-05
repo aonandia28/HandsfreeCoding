@@ -5,6 +5,12 @@ process info (which claude process fired it, tmux pane), and hands it to the
 daemon over a Unix socket. It never blocks Claude Code: hard 300ms socket
 timeout, always exits 0, never prints.
 
+One exception: PermissionRequest. Claude Code runs that hook alongside its own
+permission dialog, so waiting here holds nothing up in a terminal (you can still
+answer at the desk; whichever answer comes first wins). If you're away, the
+daemon asks your phone and we print its decision. Otherwise the daemon answers
+"no decision" at once and Claude Code carries on as if this hook didn't exist.
+
 Stdlib only. Do not import anything heavy here.
 """
 
@@ -16,6 +22,7 @@ import sys
 from ccvb import paths
 
 TIMEOUT = 0.3
+PERMISSION_WAIT = 600  # seconds; matches the hook timeout ccvb installs
 
 
 def _read_proc(pid: int):
@@ -90,12 +97,53 @@ def send(msg: dict, sock_path: str | None = None) -> bool:
         s.close()
 
 
+def ask_permission(msg: dict, sock_path: str | None = None, wait: float = PERMISSION_WAIT):
+    """Ask the daemon for your decision. Returns a Claude Code decision dict, or
+    None for "no decision" (daemon down, you're not away, no answer in time)."""
+    msg = dict(msg, type="permission")
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(TIMEOUT)
+    try:
+        s.connect(sock_path or str(paths.socket_path()))
+        s.sendall((json.dumps(msg) + "\n").encode())
+        s.settimeout(wait)
+        buf = b""
+        while not buf.endswith(b"\n"):
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+        resp = json.loads(buf) if buf.strip() else {}
+    except (OSError, ValueError):
+        return None
+    finally:
+        s.close()
+    if not isinstance(resp, dict):
+        return None
+    if resp.get("decision") == "allow":
+        return {"behavior": "allow"}
+    if resp.get("decision") == "deny":
+        out = {"behavior": "deny"}
+        if resp.get("message"):
+            out["message"] = str(resp["message"])
+        return out
+    return None
+
+
 def main() -> int:
     try:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
-        if isinstance(payload, dict):
-            send(build_message(payload))
+        if not isinstance(payload, dict):
+            return 0
+        if payload.get("hook_event_name") == "PermissionRequest":
+            decision = ask_permission(build_message(payload))
+            if decision:
+                sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PermissionRequest", "decision": decision}}))
+                sys.stdout.flush()
+            return 0
+        send(build_message(payload))
     except Exception:
         pass
     return 0

@@ -372,3 +372,151 @@ async def test_telegram_accepts_only_you_and_replies(env, fake_api):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await server.close()
+
+
+# ---------------------------------------------------------------- permissions
+def perm(sid="s-api", cwd=None, tool="Bash", tool_input=None, spawned=False, headless=False):
+    ev = {"hook_event_name": "PermissionRequest", "session_id": sid, "cwd": cwd or "/tmp", "tool_name": tool,
+          "tool_input": tool_input if tool_input is not None else {"command": "npm install lodash"},
+          "permission_suggestions": []}
+    return {"type": "permission", "event": ev, "spawned": spawned,
+            "proc": {"pid": 1, "starttime": 1, "headless": headless}, "tmux": None}
+
+
+async def test_permission_without_away_answers_at_once(env, fake_api):
+    b, out = make_bridge(env, fake_api([]))
+    t0 = time.time()
+    assert await b.request_permission(perm()) == {"decision": None}
+    assert time.time() - t0 < 0.1 and out == [] and not b.pending
+
+
+async def test_permission_asked_aloud_and_approved_with_yes(env, fake_api):
+    client = fake_api([response(text_block("api wants to run npm install lodash. Approve?"))])
+    b, out = make_bridge(env, client)
+    env.registry.set_away(True)
+    task = asyncio.create_task(b.request_permission(perm(cwd=str(env.projects / "api"))))
+    await wait_for(lambda: out)
+    assert out[0].kind == UPDATE and out[0].listen and out[0].text.endswith("Approve?")
+    assert env.registry.get("s-api").status == WAITING
+    narration = client.messages.calls[0]["messages"][0]["content"]
+    assert "npm install lodash" in narration and "WAITING FOR PERMISSION" in narration
+    await b.handle_input("Yes.")
+    assert await asyncio.wait_for(task, 2) == {"decision": "allow"}
+    assert out[-1].kind == INFO and out[-1].text == "Approved. api can run npm install lodash."
+    assert env.registry.get("s-api").status == BUSY and not b.pending
+
+
+async def test_permission_denied_with_guidance_through_the_relay(env, fake_api):
+    client = fake_api([
+        response(text_block("api wants to run npm install lodash. Approve?")),
+        response(tool_block("answer_permission", {"session": "api", "allow": False,
+                                                  "message": "Use pnpm instead of npm."})),
+        response(text_block("Denied. Told api to use pnpm.")),
+    ])
+    b, out = make_bridge(env, client)
+    env.registry.set_away(True)
+    task = asyncio.create_task(b.request_permission(perm(cwd=str(env.projects / "api"))))
+    await wait_for(lambda: out)
+    await b.handle_input("no, use pnpm")
+    assert await asyncio.wait_for(task, 2) == {"decision": "deny", "message": "Use pnpm instead of npm."}
+    results = [c for m in b.relay.messages if m["role"] == "user" and isinstance(m["content"], list)
+               for c in m["content"] if isinstance(c, dict) and c.get("type") == "tool_result"]
+    assert results[0]["content"].startswith("Denied. api won't run npm install lodash.")
+    assert results[0]["is_error"] is False
+    assert out[-1].kind == REPLY and out[-1].text == "Denied. Told api to use pnpm."
+
+
+async def test_plain_yes_only_counts_right_after_the_question(env, fake_api):
+    client = fake_api([response(text_block("api wants to run npm install lodash. Approve?")),
+                       response(text_block("web: done."))])
+    b, out = make_bridge(env, client)
+    env.registry.set_away(True)
+    task = asyncio.create_task(b.request_permission(perm(cwd=str(env.projects / "api"))))
+    await wait_for(lambda: out)
+    await b.handle_hook(hook("Stop", sid="s-web", cwd=str(env.projects / "web-app"), last_assistant_message="done"))
+    await b.drain()
+    assert out[-1].text == "web: done."
+    b.relay.client = fake_api([response(text_block("Yes to what? api is waiting on npm install."))])
+    await b.handle_input("yes")  # ambiguous now: goes to the relay, nothing approved
+    assert not task.done()
+    await b.handle_input("approve")  # explicit word works any time
+    assert await asyncio.wait_for(task, 2) == {"decision": "allow"}
+
+
+async def test_permission_notification_is_not_narrated_twice(env, fake_api):
+    client = fake_api([response(text_block("api wants to run npm install lodash. Approve?"))])
+    b, out = make_bridge(env, client)
+    env.registry.set_away(True)
+    cwd = str(env.projects / "api")
+    task = asyncio.create_task(b.request_permission(perm(cwd=cwd)))
+    await b.handle_hook(hook("Notification", cwd=cwd, notification_type="permission_prompt",
+                             message="Claude needs your permission to use Bash"))
+    await wait_for(lambda: out)
+    await asyncio.sleep(0.2)
+    assert len([m for m in out if m.kind == UPDATE]) == 1
+    await b.handle_hook(hook("Stop", cwd=cwd, last_assistant_message="ok"))  # session moved on
+    assert await asyncio.wait_for(task, 2) == {"decision": None}
+    env.registry.set_away(False)
+    await b.drain()
+
+
+async def test_instruction_waits_for_the_permission_answer(env, fake_api):
+    client = fake_api([response(text_block("api wants to run npm install lodash. Approve?"))])
+    b, out = make_bridge(env, client)
+    env.registry.set_away(True)
+    task = asyncio.create_task(b.request_permission(perm(cwd=str(env.projects / "api"))))
+    await wait_for(lambda: out)
+    with pytest.raises(Exception, match="waiting for permission"):
+        await b.relay.handlers["send_instruction"]({"session": "api", "instruction": "also fix the tests"})
+    await b.set_away(False)  # back at the desk: hand it back to the terminal dialog
+    assert await asyncio.wait_for(task, 2) == {"decision": None}
+
+
+async def test_permission_end_to_end_real_hook_process(env, fake_api):
+    sock = env.tmp / "p.sock"
+    d = Daemon(env.cfg, state_dir=env.state, socket_path=sock)
+    d.bridge.relay.client = fake_api([response(text_block("api wants to run npm install lodash. Approve?"))])
+    seen = []
+
+    async def sink(m):
+        seen.append(m)
+    d.bridge.add_sink(sink)
+    await d.start()
+    root = Path(__file__).resolve().parents[1]
+    envv = dict(os.environ, CCVB_SOCKET=str(sock))
+    payload = json.dumps(perm(cwd=str(env.projects / "api"))["event"])
+
+    async def run_hook():
+        p = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "ccvb.hook", cwd=root, env=envv,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        return p
+    try:
+        # Not away: no decision, no output, fast.
+        t0 = time.time()
+        p = await run_hook()
+        so, _ = await p.communicate(payload.encode())
+        assert p.returncode == 0 and so == b"" and time.time() - t0 < 3
+        # Away: the hook waits for your answer and prints Claude Code's decision format.
+        d.registry.set_away(True)
+        p = await run_hook()
+        p.stdin.write(payload.encode())
+        p.stdin.close()
+        await wait_for(lambda: seen)
+        await d.bridge.handle_input("approve")
+        so = await asyncio.wait_for(p.stdout.read(), 5)
+        await p.wait()
+        assert p.returncode == 0
+        assert json.loads(so) == {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                                         "decision": {"behavior": "allow"}}}
+        # Hook killed (you answered at the desk): the request is dropped.
+        p = await run_hook()
+        p.stdin.write(payload.encode())
+        p.stdin.close()
+        await wait_for(lambda: d.bridge.pending)
+        p.kill()
+        await p.wait()
+        await wait_for(lambda: not d.bridge.pending)
+    finally:
+        d.registry.set_away(False)
+        await d.stop()

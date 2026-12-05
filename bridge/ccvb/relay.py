@@ -51,6 +51,7 @@ Talking with the developer:
 - After sending, confirm in a few words what you sent and where, for example "Sent to api: add rate limiting to signup and make the limit configurable."
 - They can start a new session ("start a session in web and ..."), toggle away mode ("I'm back at my desk" means away off), or ask for the status of sessions. Use the tools for these.
 - If they say something like "never mind", "skip", or "that's all", acknowledge in two or three words and do nothing.
+- Permission requests: when the session list says a session is WAITING FOR PERMISSION and the developer answers it, call answer_permission. Yes or approve means allow. A plain no is a denial with an empty message. "No, do X instead" is a denial whose message tells Claude Code to do X instead, written for Claude Code. Answer the permission before sending that session anything else.
 - If a tool returns an error, say the error in one short sentence.
 """
 
@@ -68,6 +69,24 @@ TOOLS: list[dict] = [
                 "instruction": {"type": "string", "description": "The clean, self-contained instruction for Claude Code."},
             },
             "required": ["session", "instruction"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "answer_permission",
+        "description": (
+            "Approve or deny a Claude Code permission request that a session is waiting on. "
+            "For a denial with guidance, put what Claude Code should do instead in message."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "session": {"type": "string", "description": "Session label or id that is waiting for permission."},
+                "allow": {"type": "boolean"},
+                "message": {"type": "string", "description": "Denials only: what to do instead. Empty string otherwise."},
+            },
+            "required": ["session", "allow", "message"],
             "additionalProperties": False,
         },
         "strict": True,
