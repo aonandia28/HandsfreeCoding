@@ -72,7 +72,7 @@ You need the Bridge app on the phone. There are two ways to get it.
 
 The workflow builds an unsigned archive, then Xcode signs it with Apple's cloud-managed distribution certificate using your API key and uploads it. You never handle certificates or provisioning profiles, and no registered device is needed. If that fails, it retries with a development-signed archive, which needs one registered device (your iPhone's UDID under **Certificates, Identifiers & Profiles, Devices**). Every failure ends with one error annotation on the run saying what broke.
 
-**With a Mac:** `brew install xcodegen && cd ios && xcodegen generate && open Bridge.xcodeproj`, select your team, and run it on the phone.
+**With a Mac:** `brew install xcodegen && cd ios && xcodegen generate && open Bridge.xcodeproj`, select your team, and run it on the phone. A free Apple ID works too; the app then needs reinstalling from Xcode every 7 days.
 
 On first launch, scan the `ccvb pair` QR code with the **Camera app** and tap "Open in Bridge". Allow the microphone and speech recognition. Keep Tailscale connected on the phone; its VPN On Demand setting helps.
 
@@ -169,6 +169,9 @@ user_id = 0
 ```
 
 ## Known limits (v1)
+
+- Verified against Claude Code 2.1.337 by driving the real CLI: hook payloads, typing into a live TUI in tmux (short and long instructions), answering its permission dialog from the bridge, headless permission answers, and `--resume`. If a Claude Code update breaks something, `journalctl --user -u ccvb -f` shows what the hooks send.
+- Typing into tmux assumes Claude Code's normal input mode. With vim mode on and left in normal mode, typed text would be read as vim commands.
 
 - The app keeps working in your pocket by holding an active audio session while away mode is on, with the orange mic dot showing. If iOS kills the app, updates queue on the PC and are read out when you reopen it. Push notifications for that case are on the roadmap.
 - With "let music keep playing" on, the voice talks over your music rather than ducking it.
